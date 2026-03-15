@@ -61,6 +61,40 @@ make test
 Running the S3 test cases requires the minio test server to be running and populated with `scripts/upload_iceberg_to_s3_test_server.sh`.
 Note that this requires to have run `make data` before and also to have the aws cli and docker compose installed.
 
+## Salesforce catalog support
+
+This extension now also registers a read-only `salesforce` storage/catalog type.
+
+### Create a Salesforce secret
+
+```sql
+CREATE SECRET sf_secret (
+    TYPE salesforce,
+    PROVIDER config,
+    USERNAME '<salesforce_username>',
+    PASSWORD '<salesforce_password>',
+    CLIENT_ID '<connected_app_client_id>',
+    CLIENT_SECRET '<connected_app_client_secret>',
+    LOGIN_URL 'https://login.salesforce.com',
+    API_VERSION 'v61.0'
+);
+```
+
+### Attach Salesforce as a catalog
+
+```sql
+ATTACH '' AS sf (TYPE salesforce, SECRET sf_secret);
+```
+
+### Query Salesforce objects
+
+```sql
+SHOW TABLES FROM sf.main;
+SELECT * FROM sf.main.Account LIMIT 10;
+```
+
+Each row is returned in a single `record` `VARCHAR` column containing JSON.
+
 ## Acknowledgements
 
 This extension was initially developed as part of a customer project for [RelationalAI](https://relational.ai/),

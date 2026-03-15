@@ -1,4 +1,5 @@
 #include "catalog_api.hpp"
+#include "dynamodb_api.hpp"
 #include "duckdb/parser/parsed_data/create_schema_info.hpp"
 #include "duckdb/parser/parsed_data/drop_info.hpp"
 #include "duckdb/catalog/catalog.hpp"
@@ -54,7 +55,10 @@ optional_ptr<CatalogEntry> IcebergSchemaSet::GetEntry(ClientContext &context, co
 		CreateSchemaInfo info;
 		// Look up existence of default schema to avoid lookup of `duckdb_*` tables
 		if (name == DEFAULT_SCHEMA) {
-			if (!IRCAPI::VerifySchemaExistence(context, ic_catalog, name)) {
+			bool schema_exists = ic_catalog.catalog_type == IcebergCatalogType::DYNAMODB
+			                         ? DynamoDBAPI::VerifySchemaExistence(context, ic_catalog, name)
+			                         : IRCAPI::VerifySchemaExistence(context, ic_catalog, name);
+			if (!schema_exists) {
 				if (if_not_found == OnEntryNotFound::RETURN_NULL) {
 					return nullptr;
 				}
@@ -119,6 +123,15 @@ void IcebergSchemaSet::LoadEntries(ClientContext &context) {
 	if (schema_listed) {
 		return;
 	}
+
+	// For DynamoDB catalogs with potentially millions of items, skip eager schema
+	// enumeration (which requires a full table Scan). Schemas are discovered lazily
+	// via GetEntry() when the user does USE catalog.schema.
+	if (ic_catalog.catalog_type == IcebergCatalogType::DYNAMODB) {
+		iceberg_transaction.called_list_schemas = true;
+		return;
+	}
+
 	auto schemas = IRCAPI::GetSchemas(context, ic_catalog, {});
 	for (const auto &schema : schemas) {
 		CreateSchemaInfo info;

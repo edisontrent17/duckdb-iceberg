@@ -1,4 +1,5 @@
 #include "iceberg_functions.hpp"
+#include "salesforce_extension.hpp"
 
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckdb/function/cast/cast_function_set.hpp"
@@ -20,8 +21,13 @@ vector<TableFunctionSet> IcebergFunctions::GetTableFunctions(ExtensionLoader &lo
 	functions.push_back(std::move(SetIcebergTablePropertiesFunctions()));
 	functions.push_back(std::move(RemoveIcebergTablePropertiesFunctions()));
 	functions.push_back(std::move(GetIcebergToDuckLakeFunction()));
+	functions.push_back(std::move(GetSalesforceInternalScanFunction()));
 
 	return functions;
+}
+
+TableFunctionSet IcebergFunctions::GetSalesforceInternalScanFunction() {
+	return SalesforceExtension::GetSalesforceInternalScanFunction();
 }
 
 vector<ScalarFunction> IcebergFunctions::GetScalarFunctions() {

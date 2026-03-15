@@ -251,6 +251,19 @@ unique_ptr<HTTPResponse> AWSInput::ExecuteRequest(ClientContext &context, Aws::H
 	if (!content_type.empty()) {
 		res["Content-Type"] = content_type;
 	}
+	// Collect extra x-amz-* headers from the caller (e.g., X-Amz-Target for DynamoDB)
+	// These must be included in SigV4 signing and forwarded to the request.
+	// Use a sorted map to ensure canonical ordering (SigV4 requires sorted headers).
+	std::map<string, string> extra_amz_headers;
+	for (auto &kv : headers) {
+		auto lower_key = StringUtil::Lower(kv.first);
+		if (StringUtil::StartsWith(lower_key, "x-amz-") && lower_key != "x-amz-date" &&
+		    lower_key != "x-amz-content-sha256" && lower_key != "x-amz-security-token") {
+			extra_amz_headers[lower_key] = kv.second;
+			res[kv.first] = kv.second;
+		}
+	}
+
 	string signed_headers = "";
 	hash_bytes canonical_request_hash;
 	hash_str canonical_request_hash_str;
@@ -261,6 +274,9 @@ unique_ptr<HTTPResponse> AWSInput::ExecuteRequest(ClientContext &context, Aws::H
 	signed_headers += "host;x-amz-content-sha256;x-amz-date";
 	if (session_token.length() > 0) {
 		signed_headers += ";x-amz-security-token";
+	}
+	for (auto &kv : extra_amz_headers) {
+		signed_headers += ";" + kv.first;
 	}
 
 	string url_encoded_path = uri.GetURLEncodedPath();
@@ -283,6 +299,9 @@ unique_ptr<HTTPResponse> AWSInput::ExecuteRequest(ClientContext &context, Aws::H
 	canonical_request += "\nhost:" + host + "\nx-amz-content-sha256:" + payload_hash + "\nx-amz-date:" + datetime_now;
 	if (session_token.length() > 0) {
 		canonical_request += "\nx-amz-security-token:" + session_token;
+	}
+	for (auto &kv : extra_amz_headers) {
+		canonical_request += "\n" + kv.first + ":" + kv.second;
 	}
 	canonical_request += "\n\n" + signed_headers + "\n" + payload_hash;
 	sha256(canonical_request.c_str(), canonical_request.length(), canonical_request_hash);

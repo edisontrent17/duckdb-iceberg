@@ -20,6 +20,7 @@
 #include "storage/authorization/oauth2.hpp"
 #include "storage/authorization/sigv4.hpp"
 #include "storage/authorization/none.hpp"
+#include "dynamodb_api.hpp"
 
 using namespace duckdb_yyjson;
 
@@ -123,7 +124,9 @@ optional_ptr<CatalogEntry> IcebergCatalog::CreateSchema(CatalogTransaction trans
 	D_ASSERT(context);
 
 	// Verify schema existence on the server first
-	bool schema_exists = IRCAPI::VerifySchemaExistence(*context, *this, info.schema);
+	bool schema_exists = catalog_type == IcebergCatalogType::DYNAMODB
+	                         ? DynamoDBAPI::VerifySchemaExistence(*context, *this, info.schema)
+	                         : IRCAPI::VerifySchemaExistence(*context, *this, info.schema);
 
 	if (schema_exists) {
 		if (info.on_conflict == OnCreateConflict::IGNORE_ON_CONFLICT) {
@@ -156,7 +159,9 @@ void IcebergCatalog::DropSchema(ClientContext &context, DropInfo &info) {
 	}
 
 	// Verify schema existence on the server first
-	bool schema_exists = IRCAPI::VerifySchemaExistence(context, *this, info.name);
+	bool schema_exists = catalog_type == IcebergCatalogType::DYNAMODB
+	                         ? DynamoDBAPI::VerifySchemaExistence(context, *this, info.name)
+	                         : IRCAPI::VerifySchemaExistence(context, *this, info.name);
 
 	if (!schema_exists) {
 		if (info.if_not_found == OnEntryNotFound::RETURN_NULL) {
@@ -463,7 +468,8 @@ static IcebergEndpointType EndpointTypeFromString(const string &input) {
 	D_ASSERT(StringUtil::Lower(input) == input);
 
 	static const case_insensitive_map_t<IcebergEndpointType> mapping {{"glue", IcebergEndpointType::AWS_GLUE},
-	                                                                  {"s3_tables", IcebergEndpointType::AWS_S3TABLES}};
+	                                                                  {"s3_tables", IcebergEndpointType::AWS_S3TABLES},
+	                                                                  {"dynamodb", IcebergEndpointType::AWS_DYNAMODB}};
 
 	for (auto &entry : mapping) {
 		if (entry.first == input) {
@@ -545,6 +551,40 @@ static void GlueAttach(ClientContext &context, IcebergAttachOptions &input) {
 		                                    secret_entry->secret->GetName(), input.name);
 	}
 	S3OrGlueAttachInternal(input, "glue", region.ToString());
+}
+
+static void DynamoDBAttach(ClientContext &context, IcebergAttachOptions &input) {
+	if (input.authorization_type != IcebergAuthorizationType::INVALID) {
+		throw InvalidConfigurationException("'endpoint_type' can not be combined with 'authorization_type'");
+	}
+	input.authorization_type = IcebergAuthorizationType::SIGV4;
+
+	// Extract DynamoDB table name from attach options (default: "iceberg")
+	auto table_name_it = input.options.find("dynamodb_table");
+	if (table_name_it != input.options.end()) {
+		input.dynamodb_table_name = table_name_it->second.ToString();
+		input.options.erase(table_name_it);
+	}
+	if (input.dynamodb_table_name.empty()) {
+		input.dynamodb_table_name = "lakehouse-catalog-table";
+	}
+
+	// Look up region from the AWS secret
+	string secret;
+	auto secret_it = input.options.find("secret");
+	if (secret_it != input.options.end()) {
+		secret = secret_it->second.ToString();
+	}
+	auto secret_entry = IcebergCatalog::GetStorageSecret(context, secret);
+	auto kv_secret = dynamic_cast<const KeyValueSecret &>(*secret_entry->secret);
+	auto region = kv_secret.TryGetValue("region");
+	if (region.IsNull()) {
+		throw InvalidConfigurationException("S3/AWS secret must have a 'region' for DynamoDB catalog");
+	}
+
+	input.endpoint = StringUtil::Format("dynamodb.%s.amazonaws.com", region.ToString());
+	// DynamoDB catalog does not use vended credentials
+	input.access_mode = IRCAccessDelegationMode::NONE;
 }
 
 void IcebergCatalog::SetAWSCatalogOptions(IcebergAttachOptions &attach_options,
@@ -635,6 +675,11 @@ unique_ptr<Catalog> IcebergCatalog::Attach(optional_ptr<StorageExtensionInfo> st
 			SetAWSCatalogOptions(attach_options, set_by_attach_options);
 			break;
 		}
+		case IcebergEndpointType::AWS_DYNAMODB: {
+			DynamoDBAttach(context, attach_options);
+			SetAWSCatalogOptions(attach_options, set_by_attach_options);
+			break;
+		}
 		default:
 			throw InternalException("Endpoint type (%s) not implemented", endpoint_type_string);
 		}
@@ -698,7 +743,13 @@ unique_ptr<Catalog> IcebergCatalog::Attach(optional_ptr<StorageExtensionInfo> st
 	D_ASSERT(auth_handler);
 	auto catalog =
 	    make_uniq<IcebergCatalog>(db, options.access_mode, std::move(auth_handler), attach_options, default_schema);
-	catalog->GetConfig(context, endpoint_type);
+	if (endpoint_type == IcebergEndpointType::AWS_DYNAMODB) {
+		catalog->catalog_type = IcebergCatalogType::DYNAMODB;
+		catalog->access_mode = AccessMode::READ_ONLY;
+		// DynamoDB catalog does not use the Iceberg REST config endpoint
+	} else {
+		catalog->GetConfig(context, endpoint_type);
+	}
 	return std::move(catalog);
 }
 

@@ -2,6 +2,7 @@
 
 #include "storage/iceberg_table_information.hpp"
 #include "storage/catalog/iceberg_catalog.hpp"
+#include "dynamodb_api.hpp"
 #include "storage/iceberg_transaction.hpp"
 #include "storage/catalog/iceberg_table_entry.hpp"
 #include "storage/iceberg_transaction.hpp"
@@ -226,7 +227,10 @@ optional_ptr<CatalogEntry> IcebergSchemaEntry::LookupEntry(CatalogTransaction tr
 	auto table_entry = GetCatalogSet(type).GetEntry(context, lookup_info);
 	if (!table_entry) {
 		// verify the schema exists
-		if (!IRCAPI::VerifySchemaExistence(context, ic_catalog, name)) {
+		bool schema_exists = ic_catalog.catalog_type == IcebergCatalogType::DYNAMODB
+		                        ? DynamoDBAPI::VerifySchemaExistence(context, ic_catalog, name)
+		                        : IRCAPI::VerifySchemaExistence(context, ic_catalog, name);
+		if (!schema_exists) {
 			// set exists to false here
 			// we would like to throw an error, but this code is also called when listing schemas,
 			// and throwing an error will abort the listing process.

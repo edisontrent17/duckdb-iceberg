@@ -7,7 +7,9 @@
 
 namespace duckdb {
 
-enum class IcebergEndpointType : uint8_t { AWS_S3TABLES, AWS_GLUE, INVALID };
+enum class IcebergEndpointType : uint8_t { AWS_S3TABLES, AWS_GLUE, AWS_DYNAMODB, INVALID };
+
+enum class IcebergCatalogType : uint8_t { REST, DYNAMODB };
 
 enum class IcebergAuthorizationType : uint8_t { OAUTH2, SIGV4, NONE, INVALID };
 
@@ -31,6 +33,8 @@ struct IcebergAttachOptions {
 	unordered_map<string, Value> options;
 	// max staleness for cached table metadata in minutes (optional - if not set, always request fresh metadata)
 	optional_idx max_table_staleness_micros;
+	// DynamoDB catalog table name (default: "iceberg")
+	string dynamodb_table_name;
 };
 
 struct IcebergAuthorization {

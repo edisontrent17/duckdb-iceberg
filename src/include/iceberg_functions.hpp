@@ -31,6 +31,7 @@ private:
 	static TableFunctionSet GetIcebergTablePropertiesFunctions();
 	static TableFunctionSet SetIcebergTablePropertiesFunctions();
 	static TableFunctionSet RemoveIcebergTablePropertiesFunctions();
+	static TableFunctionSet GetSalesforceInternalScanFunction();
 };
 
 } // namespace duckdb

@@ -19,6 +19,7 @@ set(EXTENSION_SOURCES
     src/avro_scan.cpp
     src/iceberg_snapshot_lookup.cpp
     src/catalog_api.cpp
+    src/dynamodb_api.cpp
     src/iceberg_logging.cpp
     src/catalog_utils.cpp
     src/storage/iceberg_insert.cpp
@@ -68,6 +69,10 @@ set(EXTENSION_SOURCES
     src/storage/catalog/iceberg_schema_set.cpp
     src/storage/catalog/iceberg_table_entry.cpp
     src/storage/catalog/iceberg_table_set.cpp
+    src/storage/catalog/salesforce_catalog.cpp
+    src/storage/catalog/salesforce_schema_entry.cpp
+    src/storage/catalog/salesforce_table_entry.cpp
+    src/storage/catalog/salesforce_table_set.cpp
     src/storage/iceberg_transaction.cpp
     src/storage/iceberg_table_update.cpp
     src/storage/iceberg_authorization.cpp
@@ -77,6 +82,7 @@ set(EXTENSION_SOURCES
     src/storage/table_update/common.cpp
     src/storage/iceberg_table_information.cpp
     src/storage/create_table/iceberg_create_table_request.cpp
+    src/salesforce_extension.cpp
 )
 
 add_subdirectory(src/rest_catalog/objects)

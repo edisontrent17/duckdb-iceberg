@@ -116,6 +116,7 @@ public:
 	void RemoveLoadTableResult(const string &table_key);
 
 public:
+	IcebergCatalogType catalog_type = IcebergCatalogType::REST;
 	AccessMode access_mode;
 	unique_ptr<IcebergAuthorization> auth_handler;
 	//! warehouse

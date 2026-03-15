@@ -1,4 +1,5 @@
 #include "catalog_api.hpp"
+#include "dynamodb_api.hpp"
 #include "catalog_utils.hpp"
 #include "iceberg_logging.hpp"
 
@@ -53,7 +54,9 @@ bool IcebergTableSet::FillEntry(ClientContext &context, IcebergTableInformation 
 	}
 
 	// No valid cached result or caching disabled, make a new request
-	auto get_table_result = IRCAPI::GetTable(context, ic_catalog, schema, table.name);
+	auto get_table_result = ic_catalog.catalog_type == IcebergCatalogType::DYNAMODB
+	                            ? DynamoDBAPI::GetTable(context, ic_catalog, schema, table.name)
+	                            : IRCAPI::GetTable(context, ic_catalog, schema, table.name);
 	if (get_table_result.has_error) {
 		if (get_table_result.error_._error.type == "NoSuchIcebergTableException") {
 			return false;
@@ -138,7 +141,9 @@ void IcebergTableSet::LoadEntries(ClientContext &context) {
 		return;
 	}
 	auto &ic_catalog = catalog.Cast<IcebergCatalog>();
-	auto tables = IRCAPI::GetTables(context, ic_catalog, schema);
+	auto tables = ic_catalog.catalog_type == IcebergCatalogType::DYNAMODB
+	                  ? DynamoDBAPI::GetTables(context, ic_catalog, schema)
+	                  : IRCAPI::GetTables(context, ic_catalog, schema);
 	for (auto &table : tables) {
 		entries.emplace(table.name, IcebergTableInformation(ic_catalog, schema, table.name));
 	}

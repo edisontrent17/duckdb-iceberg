@@ -16,8 +16,10 @@
 #include "duckdb/main/extension_helper.hpp"
 #include "storage/authorization/oauth2.hpp"
 #include "storage/authorization/sigv4.hpp"
+#include "storage/catalog/salesforce_catalog.hpp"
 #include "iceberg_utils.hpp"
 #include "iceberg_logging.hpp"
+#include "salesforce_extension.hpp"
 
 namespace duckdb {
 
@@ -32,6 +34,13 @@ public:
 	IRCStorageExtension() {
 		attach = IcebergCatalog::Attach;
 		create_transaction_manager = CreateTransactionManager;
+	}
+};
+
+class SalesforceStorageExtension : public StorageExtension {
+public:
+	SalesforceStorageExtension() {
+		attach = SalesforceCatalog::Attach;
 	}
 };
 
@@ -74,15 +83,28 @@ static void LoadInternal(ExtensionLoader &loader) {
 	secret_type.name = "iceberg";
 	secret_type.deserializer = KeyValueSecret::Deserialize<KeyValueSecret>;
 	secret_type.default_provider = "config";
-
 	loader.RegisterSecretType(secret_type);
 	CreateSecretFunction secret_function = {"iceberg", "config", OAuth2Authorization::CreateCatalogSecretFunction};
 	OAuth2Authorization::SetCatalogSecretParameters(secret_function);
 	loader.RegisterFunction(secret_function);
+	SecretType salesforce_secret_type;
+	salesforce_secret_type.name = "salesforce";
+	salesforce_secret_type.deserializer = KeyValueSecret::Deserialize<KeyValueSecret>;
+	salesforce_secret_type.default_provider = "config";
+	loader.RegisterSecretType(salesforce_secret_type);
+	CreateSecretFunction salesforce_secret_function = {"salesforce", "config", SalesforceExtension::CreateSecretFunction};
+	salesforce_secret_function.named_parameters["username"] = LogicalType::VARCHAR;
+	salesforce_secret_function.named_parameters["password"] = LogicalType::VARCHAR;
+	salesforce_secret_function.named_parameters["client_id"] = LogicalType::VARCHAR;
+	salesforce_secret_function.named_parameters["client_secret"] = LogicalType::VARCHAR;
+	salesforce_secret_function.named_parameters["login_url"] = LogicalType::VARCHAR;
+	salesforce_secret_function.named_parameters["api_version"] = LogicalType::VARCHAR;
+	loader.RegisterFunction(salesforce_secret_function);
 
 	auto &log_manager = instance.GetLogManager();
 	log_manager.RegisterLogType(make_uniq<IcebergLogType>());
 	StorageExtension::Register(config, "iceberg", make_shared_ptr<IRCStorageExtension>());
+	StorageExtension::Register(config, "salesforce", make_shared_ptr<SalesforceStorageExtension>());
 }
 
 void IcebergExtension::Load(ExtensionLoader &loader) {
