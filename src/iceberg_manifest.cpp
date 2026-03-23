@@ -120,11 +120,17 @@ Value IcebergDataFile::ToValue(const IcebergTableMetadata &table_metadata, const
 	// file_format: string
 	children.push_back(Value(file_format));
 	// partition: struct(...)
+	// The partition field is always at index 3 in the data_file struct.
+	// Use the expected type from `type` so the value matches regardless of whether partition_values is populated.
+	auto &partition_field_type = StructType::GetChildTypes(type)[3].second;
 	if (partition_values.empty()) {
 		//! NOTE: Spark does *not* like it when this column is NULL, so we populate it with an empty struct value
-		//! instead
-		children.push_back(
-		    Value::STRUCT(child_list_t<Value> {{"__duckdb_empty_struct_marker", Value(LogicalTypeId::VARCHAR)}}));
+		//! instead. Build a non-null struct with null fields using the expected partition type, so field names match.
+		child_list_t<Value> null_partition_children;
+		for (auto &child_type : StructType::GetChildTypes(partition_field_type)) {
+			null_partition_children.emplace_back(child_type.first, Value(child_type.second));
+		}
+		children.push_back(Value::STRUCT(null_partition_children));
 	} else {
 		child_list_t<Value> partition_children;
 		for (auto &field : partition_values) {
@@ -185,19 +191,44 @@ Value IcebergDataFile::ToValue(const IcebergTableMetadata &table_metadata, const
 
 namespace manifest_file {
 
-static LogicalType PartitionStructType(const IcebergManifest &file) {
-	D_ASSERT(!file.entries.empty());
-	auto &first_entry = file.entries.front();
+static string BoundsTypeToAvroString(const LogicalType &type) {
+	switch (type.id()) {
+	case LogicalTypeId::INTEGER:
+		return "int";
+	case LogicalTypeId::BIGINT:
+		return "long";
+	case LogicalTypeId::FLOAT:
+		return "float";
+	case LogicalTypeId::DOUBLE:
+		return "double";
+	case LogicalTypeId::VARCHAR:
+		return "string";
+	case LogicalTypeId::BLOB:
+		return "bytes";
+	case LogicalTypeId::BOOLEAN:
+		return "boolean";
+	default:
+		throw NotImplementedException("Unsupported partition value type for Avro serialization: %s",
+		                              type.ToString());
+	}
+}
+
+static LogicalType PartitionStructType(const IcebergPartitionSpec &spec,
+                                        const unordered_map<uint64_t, LogicalType> &source_id_to_type) {
 	child_list_t<LogicalType> children;
-	auto &data_file = first_entry.data_file;
-	if (data_file.partition_values.empty()) {
-		children.emplace_back("__duckdb_empty_struct_marker", LogicalType::INTEGER);
-	} else {
-		//! NOTE: all entries in the file should have the same schema, otherwise it can't be in the same manifest file
-		//! anyways
-		for (auto &it : data_file.partition_values) {
-			children.emplace_back(StringUtil::Format("r%d", it.first), it.second.type());
+	for (const auto &pfield : spec.GetFields()) {
+		if (pfield.transform.Type() == IcebergTransformType::VOID) {
+			continue;
 		}
+		auto type_it = source_id_to_type.find(pfield.source_id);
+		if (type_it == source_id_to_type.end()) {
+			continue;
+		}
+		auto bounds_type = pfield.transform.GetBoundsType(type_it->second);
+		children.emplace_back(StringUtil::Format("r%d", pfield.partition_field_id), bounds_type);
+	}
+	if (children.empty()) {
+		children.emplace_back("__duckdb_empty_struct_marker", LogicalType::INTEGER);
 	}
 	return LogicalType::STRUCT(children);
 }
@@ -223,6 +254,17 @@ idx_t WriteToFile(const IcebergTableMetadata &table_metadata, const IcebergManif
 	vector<LogicalType> types;
 
 	auto &current_partition_spec = table_metadata.GetLatestPartitionSpec();
+
+	// Build source_id -> column type map (needed for partition field Avro schema)
+	unordered_map<uint64_t, LogicalType> source_id_to_type;
+	if (current_partition_spec.IsPartitioned()) {
+		auto schema_it = table_metadata.schemas.find(table_metadata.current_schema_id);
+		if (schema_it != table_metadata.schemas.end()) {
+			for (auto &col : schema_it->second->columns) {
+				source_id_to_type[static_cast<uint64_t>(col->id)] = col->type;
+			}
+		}
+	}
 
 	{
 		child_list_t<Value> status_field;
@@ -331,12 +373,21 @@ idx_t WriteToFile(const IcebergTableMetadata &table_metadata, const IcebergManif
 	}
 
 	{
-		child_list_t<Value> partition;
+		child_list_t<Value> partition_fids;
 		// partition: struct(...)
-		children.emplace_back("partition", PartitionStructType(manifest_file));
-		partition.emplace_back("__duckdb_field_id", Value::INTEGER(PARTITION));
-		partition.emplace_back("__duckdb_nullable", Value::BOOLEAN(false));
-		data_file_field_ids.emplace_back("partition", Value::STRUCT(partition));
+		children.emplace_back("partition", PartitionStructType(current_partition_spec, source_id_to_type));
+		partition_fids.emplace_back("__duckdb_field_id", Value::INTEGER(PARTITION));
+		partition_fids.emplace_back("__duckdb_nullable", Value::BOOLEAN(false));
+		// Add inner field IDs for each (non-void) partition field so the Avro reader can
+		// match them back by Iceberg field ID.
+		for (const auto &pfield : current_partition_spec.GetFields()) {
+			if (pfield.transform.Type() == IcebergTransformType::VOID) {
+				continue;
+			}
+			partition_fids.emplace_back(StringUtil::Format("r%d", pfield.partition_field_id),
+			                            Value::INTEGER(static_cast<int32_t>(pfield.partition_field_id)));
+		}
+		data_file_field_ids.emplace_back("partition", Value::STRUCT(partition_fids));
 
 		auto field_obj = yyjson_mut_arr_add_obj(doc, child_fields_arr);
 		yyjson_mut_obj_add_uint(doc, field_obj, "id", PARTITION);
@@ -345,9 +396,23 @@ idx_t WriteToFile(const IcebergTableMetadata &table_metadata, const IcebergManif
 
 		auto partition_struct = yyjson_mut_obj_add_obj(doc, field_obj, "type");
 		yyjson_mut_obj_add_strcpy(doc, partition_struct, "type", "struct");
-		//! NOTE: this has to be populated with the fields of the partition spec when we support INSERT into a
-		//! partitioned table
-		[[maybe_unused]] auto partition_fields = yyjson_mut_obj_add_arr(doc, partition_struct, "fields");
+		auto partition_fields_arr = yyjson_mut_obj_add_arr(doc, partition_struct, "fields");
+		// Populate partition field definitions for partitioned tables
+		for (const auto &pfield : current_partition_spec.GetFields()) {
+			if (pfield.transform.Type() == IcebergTransformType::VOID) {
+				continue;
+			}
+			auto type_it = source_id_to_type.find(pfield.source_id);
+			if (type_it == source_id_to_type.end()) {
+				continue;
+			}
+			auto bounds_type = pfield.transform.GetBoundsType(type_it->second);
+			auto pf_obj = yyjson_mut_arr_add_obj(doc, partition_fields_arr);
+			yyjson_mut_obj_add_uint(doc, pf_obj, "id", pfield.partition_field_id);
+			yyjson_mut_obj_add_strcpy(doc, pf_obj, "name", pfield.name.c_str());
+			yyjson_mut_obj_add_bool(doc, pf_obj, "required", false);
+			yyjson_mut_obj_add_strcpy(doc, pf_obj, "type", BoundsTypeToAvroString(bounds_type).c_str());
+		}
 	}
 
 	{

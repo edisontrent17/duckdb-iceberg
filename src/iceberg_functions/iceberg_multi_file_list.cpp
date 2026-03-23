@@ -639,6 +639,16 @@ optional_ptr<const IcebergManifestEntry> IcebergMultiFileList::GetDataFile(idx_t
 				continue;
 			}
 
+			// Skip entries where file_path is a directory (not an actual data file).
+			// Some catalog implementations produce manifest entries pointing to the data directory itself.
+			if (!StringUtil::EndsWith(data_file.file_path, ".parquet") &&
+			    !StringUtil::EndsWith(data_file.file_path, ".avro") &&
+			    !StringUtil::EndsWith(data_file.file_path, ".orc")) {
+				DUCKDB_LOG(context, IcebergLogType, "Skipping manifest entry with non-file path: '%s'",
+				           data_file.file_path);
+				continue;
+			}
+
 			manifest_entries.push_back(std::move(manifest_entry));
 			break;
 		}
@@ -676,6 +686,8 @@ OpenFileInfo IcebergMultiFileList::GetFileInternal(idx_t file_id, lock_guard<mut
 		auto &fs = FileSystem::GetFileSystem(context);
 		file_path = IcebergUtils::GetFullPath(iceberg_path, path, fs);
 	}
+	DUCKDB_LOG(context, IcebergLogType, "IcebergMultiFileList::GetFileInternal: file_id=%llu, file_path='%s'",
+	           (unsigned long long)file_id, file_path);
 	OpenFileInfo res(file_path);
 	auto extended_info = make_shared_ptr<ExtendedOpenFileInfo>();
 	extended_info->options["file_size"] = Value::UBIGINT(data_file.file_size_in_bytes);
@@ -794,6 +806,9 @@ void IcebergMultiFileList::InitializeFiles(lock_guard<mutex> &guard) const {
 	}
 	initialized = true;
 
+	DUCKDB_LOG(context, IcebergLogType, "IcebergMultiFileList::InitializeFiles: path='%s', has_snapshot=%s",
+	           GetPath(), scan_info->snapshot ? "true" : "false");
+
 	if (scan_info->snapshot) {
 		//! Load the snapshot
 		auto iceberg_path = GetPath();
@@ -801,10 +816,16 @@ void IcebergMultiFileList::InitializeFiles(lock_guard<mutex> &guard) const {
 		auto &metadata = GetMetadata();
 		auto &fs = FileSystem::GetFileSystem(context);
 
+		DUCKDB_LOG(context, IcebergLogType, "IcebergMultiFileList::InitializeFiles: snapshot_id=%lld, manifest_list='%s', location='%s'",
+		           snapshot.snapshot_id, snapshot.manifest_list, metadata.location);
+
 		// Read the manifest list, we need all the manifests to determine if we've seen all deletes
 		auto manifest_list_full_path = options.allow_moved_paths
 		                                   ? IcebergUtils::GetFullPath(iceberg_path, snapshot.manifest_list, fs)
 		                                   : snapshot.manifest_list;
+
+		DUCKDB_LOG(context, IcebergLogType, "IcebergMultiFileList::InitializeFiles: reading manifest_list_full_path='%s', allow_moved_paths=%s",
+		           manifest_list_full_path, options.allow_moved_paths ? "true" : "false");
 
 		//! Read the manifest list
 		auto scan = AvroScan::ScanManifestList(snapshot, metadata, context, manifest_list_full_path);
@@ -892,6 +913,7 @@ void IcebergMultiFileList::InitializeFiles(lock_guard<mutex> &guard) const {
 		}
 	} else {
 		//! Nothing to scan, already finished
+		DUCKDB_LOG(context, IcebergLogType, "IcebergMultiFileList::InitializeFiles: no snapshot, marking finished (empty table)");
 		finished = true;
 	}
 }

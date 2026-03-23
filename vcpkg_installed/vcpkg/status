@@ -1,0 +1,295 @@
+Package: vcpkg-cmake
+Version: 2024-04-24
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 94c824e219eda1396c74e0371f19bb60c32b4fa3b9394225500fb46003ece1f6
+Status: install ok installed
+
+Package: zlib
+Version: 1.3.1
+Depends: vcpkg-cmake
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 168023fce81d71908601c1ba20cbc785dd4a6bdb16f6ab089d19bdfe2f222e77
+Description: A compression library
+Status: install ok installed
+
+Package: vcpkg-cmake-config
+Version: 2024-05-23
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 8cdccfb681c52f03dc0ccd100b756187ee2eff46c5b99748abeda45ef456951f
+Status: install ok installed
+
+Package: snappy
+Version: 1.2.2
+Port-Version: 1
+Depends: vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: eaf836e46ccd7a881ce792dc9c555de4b614bc41e19a7599954903d9833b305c
+Description: A fast compressor/decompressor.
+Status: install ok installed
+
+Package: liblzma
+Version: 5.8.1
+Depends: vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 57c8b3cd8934e4fc0e41d4d5610c5e431351c3bc1e1c4c39617802c92079eb8e
+Description: Compression library with an API similar to that of zlib.
+Status: install ok installed
+
+Package: jansson
+Version: 2.14.1
+Depends: vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 2ce91e8d9c905921b35bebacfbd9a90e006e794de7cb8f0f222d7d50ad5b5985
+Description: Jansson is a C library for encoding, decoding and manipulating JSON data
+Status: install ok installed
+
+Package: avro-c
+Version: 1.11.3
+Port-Version: 2
+Depends: jansson, liblzma, snappy, vcpkg-cmake, zlib
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 411b1c50dbb225e6869135e72dfed7f713177cdf76622202c58c558c420f859a
+Description: Apache Avro is a data serialization system
+Status: install ok installed
+
+Package: vcpkg-cmake-get-vars
+Version: 2025-05-29
+Depends: vcpkg-cmake
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 4155e12ea6c3c8a2c374608b5d2b34cd6b558a18034d258ea5880d73d54aa18e
+Status: install ok installed
+
+Package: openssl
+Version: 3.6.0
+Depends: vcpkg-cmake, vcpkg-cmake-config, vcpkg-cmake-get-vars
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 9088c21da18244815b902b3808780e2eb2795199ff12ebef9f82da8b2b4226e3
+Description: OpenSSL is an open source project that provides a robust, commercial-grade, and full-featured toolkit for the Transport Layer Security (TLS) and Secure Sockets Layer (SSL) protocols. It is also a general-purpose cryptography library.
+Status: install ok installed
+
+Package: curl
+Version: 8.17.0
+Depends: vcpkg-cmake, vcpkg-cmake-config, zlib
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: c8713fec9a1446c46460920adae598eebac7a01e869b97c6c30952470b94210c
+Description: A library for transferring data with URLs
+Default-Features: non-http, ssl
+Status: install ok installed
+
+Package: curl
+Feature: non-http
+Architecture: arm64-osx
+Multi-Arch: same
+Description: Enables protocols beyond HTTP/HTTPS/HTTP2/HTTP3
+Status: install ok installed
+
+Package: curl
+Feature: openssl
+Depends: openssl
+Architecture: arm64-osx
+Multi-Arch: same
+Description: TLS support (OpenSSL)
+Status: install ok installed
+
+Package: curl
+Feature: ssl
+Architecture: arm64-osx
+Multi-Arch: same
+Description: Default SSL / TLS implementation.
+Status: install ok installed
+
+Package: s2n
+Version: 1.6.2
+Depends: openssl, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: d72e33a99b67a58f9e78e8fb4d8d5bdb962bfb4f27df93e4bdd54653b9472458
+Description: C99 implementation of the TLS/SSL protocols.
+Status: install ok installed
+
+Package: aws-c-common
+Version: 0.12.6
+Depends: vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 92e31f7fcacbd2296e00af4d44a4294de916bac286c2dcf49308a06bd5f7ecf1
+Description: AWS common library for C
+Status: install ok installed
+
+Package: aws-checksums
+Version: 0.2.7
+Depends: aws-c-common, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: d166554ffbfb4602207207ac9f8d4215ced5fb8d12ff9cc30ba0cf6fa0623dcc
+Description: Cross-Platform HW accelerated CRC32c and CRC32 with fallback to efficient SW implementations.
+Status: install ok installed
+
+Package: aws-c-sdkutils
+Version: 0.2.4
+Depends: aws-c-common, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 3516c988cfd24bc11da3354cecfc87c64c0aeff40f60cbae1873e465a3fa93cf
+Description: C99 library implementing AWS SDK specific utilities. Includes utilities for ARN parsing, reading AWS profiles, etc...
+Status: install ok installed
+
+Package: aws-c-cal
+Version: 0.9.13
+Depends: aws-c-common, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: d3126e0efae008a1880227a3c115409749c7fabfd75d439920facef2d28e5fda
+Description: C99 wrapper for cryptography primitives.
+Status: install ok installed
+
+Package: aws-c-io
+Version: 0.24.0
+Depends: aws-c-cal, aws-c-common, s2n, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 5a7f032f552273946beda8f034076dc77716d160ff160fb443840fa03a7c80cd
+Description: Handles all IO and TLS work for application protocols.
+Status: install ok installed
+
+Package: aws-c-compression
+Version: 0.3.1
+Depends: aws-c-common, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 011a82e654f69d7f8dac26581f3db11cf2b9909ceec4db0bceb65739f0c53418
+Description: C99 implementation of huffman encoding/decoding
+Status: install ok installed
+
+Package: aws-c-http
+Version: 0.10.2
+Depends: aws-c-cal, aws-c-common, aws-c-compression, aws-c-io, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: a8a8ba879967dbf0470d68c9e11fe25158518cb34b307031292da9b99ae8489d
+Description: C99 implementation of the HTTP/1.1 and HTTP/2 specifications
+Status: install ok installed
+
+Package: aws-c-auth
+Version: 0.9.4
+Depends: aws-c-cal, aws-c-http, aws-c-sdkutils, s2n, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 1f5e166f1893146e9cc08c08011eea0fffa6a50d1ab74d2eeadbe8f79a336c1e
+Description: C99 library implementation of AWS client-side authentication: standard credentials providers and signing.
+Status: install ok installed
+
+Package: aws-c-s3
+Version: 0.11.3
+Depends: aws-c-auth, aws-c-http, aws-c-sdkutils, aws-checksums, s2n, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: c27124b6c9beca9d9dcbe85e321543cc6f3b9c93562f772b1cde664cf88e9fbe
+Description: C99 library implementation for communicating with the S3 service, designed for maximizing throughput on high bandwidth EC2 instances.
+Status: install ok installed
+
+Package: aws-c-mqtt
+Version: 0.13.3
+Depends: aws-c-http, aws-c-io, s2n, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 44d23119806ca22c9980c6edad563185739e52412539c6f1c506707e39a16635
+Description: C99 implementation of the MQTT 3.1.1 specification.
+Status: install ok installed
+
+Package: aws-c-event-stream
+Version: 0.5.9
+Depends: aws-c-common, aws-c-io, aws-checksums, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 4a0c6ac24fb9b19c6a77cae9e308324255108f8cba41bc19f2fce22e49cbd936
+Description: C99 implementation of the vnd.amazon.event-stream content-type.
+Status: install ok installed
+
+Package: aws-crt-cpp
+Version: 0.36.0
+Depends: aws-c-auth, aws-c-cal, aws-c-common, aws-c-compression, aws-c-event-stream, aws-c-http, aws-c-io, aws-c-mqtt, aws-c-s3, aws-checksums, s2n, vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 3151bcd466c385a1c823152277e683e3bf0ba6b09b22698928ca181da2d18122
+Description: C++ wrapper around the aws-c-* libraries. Provides Cross-Platform Transport Protocols and SSL/TLS implementations for C++.
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Version: 1.11.702
+Depends: aws-crt-cpp, curl, openssl, vcpkg-cmake, vcpkg-cmake-config, zlib
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 562e1e3b30c0ad76ec5a540d98a15c516e9755e178c473d0b4fdc4081ec93fa9
+Description: AWS SDK for C++
+Default-Features: dynamodb, kinesis, s3
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: cognito-identity
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS cognito-identity service
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: dynamodb
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS dynamodb service
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: identity-management
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS identity-management service
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: kinesis
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS kinesis service
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: s3
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS s3 service
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: sso
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS sso service
+Status: install ok installed
+
+Package: aws-sdk-cpp
+Feature: sts
+Architecture: arm64-osx
+Multi-Arch: same
+Description: C++ SDK for the AWS sts service
+Status: install ok installed
+
+Package: roaring
+Version: 4.5.0
+Depends: vcpkg-cmake, vcpkg-cmake-config
+Architecture: arm64-osx
+Multi-Arch: same
+Abi: 91d0f4d0d800a1bf5994bd3c083a3467a7565366bd4bf8cf988f37a5b7b80aea
+Description: A better compressed bitset in C (and C++)
+Status: install ok installed
+

@@ -23,6 +23,7 @@
 #include "storage/catalog/iceberg_schema_entry.hpp"
 #include "avro_scan.hpp"
 #include "iceberg_logging.hpp"
+#include "dynamodb_api.hpp"
 
 namespace duckdb {
 
@@ -374,6 +375,34 @@ void IcebergTransaction::Commit() {
 
 void IcebergTransaction::DoTableUpdates(ClientContext &context) {
 	if (!updated_tables.empty()) {
+		auto &ic_catalog = catalog.Cast<IcebergCatalog>();
+
+		if (ic_catalog.catalog_type == IcebergCatalogType::DYNAMODB) {
+			// DynamoDB commit: apply updates to metadata JSON on S3, then update DynamoDB pointer
+			auto transaction_info = GetTransactionRequest(context);
+			auto &transaction = transaction_info.request;
+			for (auto &table_change : transaction.table_changes) {
+				D_ASSERT(table_change.has_identifier);
+				// Find the table info to get the current metadata_location
+				auto table_key = IcebergTableInformation::GetTableKey(
+				    table_change.identifier._namespace.value, table_change.identifier.name);
+				auto it = updated_tables.find(table_key);
+				D_ASSERT(it != updated_tables.end());
+				auto &old_metadata_location = it->second.table_metadata.latest_metadata_json;
+				DynamoDBAPI::CommitTableUpdate(context, ic_catalog, table_change.identifier._namespace.value,
+				                              table_change.identifier.name, old_metadata_location, table_change);
+				// Invalidate the metadata cache so the next transaction re-fetches from DynamoDB
+				try {
+					ic_catalog.RemoveLoadTableResult(table_key);
+				} catch (...) {
+					// Cache entry may not exist (e.g., table was never cached); safe to ignore
+				}
+			}
+			updated_tables.clear();
+			DropSecrets(context);
+			return;
+		}
+
 		auto transaction_info = GetTransactionRequest(context);
 		auto &transaction = transaction_info.request;
 
@@ -391,8 +420,6 @@ void IcebergTransaction::DoTableUpdates(ClientContext &context) {
 			auto transaction_json = JsonDocToString(std::move(doc_p));
 			IRCAPI::CommitMultiTableUpdate(context, catalog, transaction_json);
 		} else {
-			D_ASSERT(catalog.supported_urls.find("POST /v1/{prefix}/namespaces/{namespace}/tables/{table}") !=
-			         catalog.supported_urls.end());
 			// each table change will make a separate request
 			for (auto &table_change : transaction.table_changes) {
 				D_ASSERT(table_change.has_identifier);

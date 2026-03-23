@@ -98,9 +98,8 @@ IcebergManifestFile IcebergTransactionData::CreateManifestFile(int64_t snapshot_
 	manifest_file.added_rows_count = 0;
 	manifest_file.existing_rows_count = 0;
 	manifest_file.deleted_rows_count = 0;
-	//! TODO: support partitions
-	manifest_file.partition_spec_id = 0;
-	//! manifest.partitions = CreateManifestPartition();
+	manifest_file.partition_spec_id = table_metadata.default_spec_id;
+	//! TODO: populate manifest_file.partitions (partition field summary stats)
 
 	//! Add the files to the manifest
 	for (auto &manifest_entry : manifest_entries) {

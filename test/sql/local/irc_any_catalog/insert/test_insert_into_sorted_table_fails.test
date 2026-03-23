@@ -28,10 +28,8 @@ set logging_level='debug'
 statement ok
 call dbgen(sf=0.001);
 
-statement error
+statement ok
 insert into my_datalake.default.table_sort_order select * from lineitem limit 5;
-----
-<REGEX>:.*Not implemented Error.*INSERT into a sorted iceberg table is not supported yet.*
 
 statement ok
 BEGIN;
@@ -39,7 +37,7 @@ BEGIN;
 query I
 select count(*) from my_datalake.default.table_sort_order;
 ----
-60175
+60180
 
 statement ok
 delete from my_datalake.default.table_sort_order where l_orderkey > 20;
@@ -47,7 +45,7 @@ delete from my_datalake.default.table_sort_order where l_orderkey > 20;
 query I
 select count(*) from my_datalake.default.table_sort_order;
 ----
-25
+30
 
 statement ok
 ABORT;

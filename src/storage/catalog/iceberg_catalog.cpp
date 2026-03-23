@@ -745,7 +745,6 @@ unique_ptr<Catalog> IcebergCatalog::Attach(optional_ptr<StorageExtensionInfo> st
 	    make_uniq<IcebergCatalog>(db, options.access_mode, std::move(auth_handler), attach_options, default_schema);
 	if (endpoint_type == IcebergEndpointType::AWS_DYNAMODB) {
 		catalog->catalog_type = IcebergCatalogType::DYNAMODB;
-		catalog->access_mode = AccessMode::READ_ONLY;
 		// DynamoDB catalog does not use the Iceberg REST config endpoint
 	} else {
 		catalog->GetConfig(context, endpoint_type);

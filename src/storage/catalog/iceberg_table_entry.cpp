@@ -20,6 +20,7 @@
 
 #include "rest_catalog/objects/list.hpp"
 #include "storage/iceberg_table_information.hpp"
+#include "iceberg_logging.hpp"
 
 namespace duckdb {
 class OAuth2Authorization;
@@ -161,6 +162,8 @@ TableFunction IcebergTableEntry::GetScanFunction(ClientContext &context, unique_
 	    iceberg_scan_function_set.functions.GetFunctionByArguments(context, {LogicalType::VARCHAR});
 	PrepareIcebergScanFromEntry(context);
 	auto storage_location = table_info.table_metadata.location;
+	DUCKDB_LOG(context, IcebergLogType, "IcebergTableEntry::GetScanFunction: table='%s', storage_location='%s', metadata_path='%s'",
+	           table_info.name, storage_location, table_info.table_metadata.GetMetadataPath());
 
 	named_parameter_map_t param_map;
 	vector<LogicalType> return_types;
@@ -208,6 +211,8 @@ TableFunction IcebergTableEntry::GetScanFunction(ClientContext &context, unique_
 	}
 
 	auto iceberg_schema = metadata.GetSchemaFromId(schema_id);
+	DUCKDB_LOG(context, IcebergLogType, "IcebergTableEntry::GetScanFunction: snapshot=%s, schema_id=%d",
+	           snapshot ? StringUtil::Format("id=%lld", snapshot->snapshot_id) : "null", schema_id);
 	auto scan_info = make_shared_ptr<IcebergScanInfo>(metadata.GetMetadataPath(), metadata, snapshot, *iceberg_schema);
 	if (table_info.transaction_data && snapshot_lookup.IsLatest()) {
 		scan_info->transaction_data = table_info.transaction_data.get();

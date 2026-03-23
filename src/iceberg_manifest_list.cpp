@@ -66,72 +66,80 @@ void WriteToFile(const IcebergTableMetadata &table_metadata, const IcebergManife
 	vector<string> names;
 	vector<LogicalType> types;
 
-	// manifest_path: string - 500
+	// Helper lambda: required (non-nullable) field id struct
+	auto required_field = [](int field_id) -> Value {
+		child_list_t<Value> s;
+		s.emplace_back("__duckdb_field_id", Value::INTEGER(field_id));
+		s.emplace_back("__duckdb_nullable", Value::BOOLEAN(false));
+		return Value::STRUCT(std::move(s));
+	};
+
+	// manifest_path: string - 500 (required)
 	names.push_back("manifest_path");
 	types.push_back(LogicalType::VARCHAR);
-	field_ids.emplace_back("manifest_path", Value::INTEGER(MANIFEST_PATH));
+	field_ids.emplace_back("manifest_path", required_field(MANIFEST_PATH));
 
-	// manifest_length: long - 501
+	// manifest_length: long - 501 (required)
 	names.push_back("manifest_length");
 	types.push_back(LogicalType::BIGINT);
-	field_ids.emplace_back("manifest_length", Value::INTEGER(MANIFEST_LENGTH));
+	field_ids.emplace_back("manifest_length", required_field(MANIFEST_LENGTH));
 
-	// partition_spec_id: long - 502
+	// partition_spec_id: int - 502 (required)
 	names.push_back("partition_spec_id");
 	types.push_back(LogicalType::INTEGER);
-	field_ids.emplace_back("partition_spec_id", Value::INTEGER(PARTITION_SPEC_ID));
+	field_ids.emplace_back("partition_spec_id", required_field(PARTITION_SPEC_ID));
 
-	// content: int - 517
+	// content: int - 517 (required)
 	names.push_back("content");
 	types.push_back(LogicalType::INTEGER);
-	field_ids.emplace_back("content", Value::INTEGER(CONTENT));
+	field_ids.emplace_back("content", required_field(CONTENT));
 
-	// sequence_number: long - 515
+	// sequence_number: long - 515 (nullable: Java Iceberg writes as ["null","long"] for v1/v2 compat)
 	names.push_back("sequence_number");
 	types.push_back(LogicalType::BIGINT);
 	field_ids.emplace_back("sequence_number", Value::INTEGER(SEQUENCE_NUMBER));
 
-	// min_sequence_number: long - 516
+	// min_sequence_number: long - 516 (nullable: Java Iceberg writes as ["null","long"] for v1/v2 compat)
 	names.push_back("min_sequence_number");
 	types.push_back(LogicalType::BIGINT);
 	field_ids.emplace_back("min_sequence_number", Value::INTEGER(MIN_SEQUENCE_NUMBER));
 
-	// added_snapshot_id: long - 503
+	// added_snapshot_id: long - 503 (nullable: Java Iceberg writes as ["null","long"])
 	names.push_back("added_snapshot_id");
 	types.push_back(LogicalType::BIGINT);
 	field_ids.emplace_back("added_snapshot_id", Value::INTEGER(ADDED_SNAPSHOT_ID));
 
-	// added_files_count: int - 504
+	// added_files_count: int - 504 (required)
 	names.push_back("added_files_count");
 	types.push_back(LogicalType::INTEGER);
-	field_ids.emplace_back("added_files_count", Value::INTEGER(ADDED_FILES_COUNT));
+	field_ids.emplace_back("added_files_count", required_field(ADDED_FILES_COUNT));
 
-	// existing_files_count: int - 505
+	// existing_files_count: int - 505 (required)
 	names.push_back("existing_files_count");
 	types.push_back(LogicalType::INTEGER);
-	field_ids.emplace_back("existing_files_count", Value::INTEGER(EXISTING_FILES_COUNT));
+	field_ids.emplace_back("existing_files_count", required_field(EXISTING_FILES_COUNT));
 
-	// deleted_files_count: int - 506
+	// deleted_files_count: int - 506 (required)
 	names.push_back("deleted_files_count");
 	types.push_back(LogicalType::INTEGER);
-	field_ids.emplace_back("deleted_files_count", Value::INTEGER(DELETED_FILES_COUNT));
+	field_ids.emplace_back("deleted_files_count", required_field(DELETED_FILES_COUNT));
 
-	// added_rows_count: long - 512
+	// added_rows_count: long - 512 (required)
 	names.push_back("added_rows_count");
 	types.push_back(LogicalType::BIGINT);
-	field_ids.emplace_back("added_rows_count", Value::INTEGER(ADDED_ROWS_COUNT));
+	field_ids.emplace_back("added_rows_count", required_field(ADDED_ROWS_COUNT));
 
-	// existing_rows_count: long - 513
+	// existing_rows_count: long - 513 (required)
 	names.push_back("existing_rows_count");
 	types.push_back(LogicalType::BIGINT);
-	field_ids.emplace_back("existing_rows_count", Value::INTEGER(EXISTING_ROWS_COUNT));
+	field_ids.emplace_back("existing_rows_count", required_field(EXISTING_ROWS_COUNT));
 
-	// deleted_rows_count: long - 514
+	// deleted_rows_count: long - 514 (required)
 	names.push_back("deleted_rows_count");
 	types.push_back(LogicalType::BIGINT);
-	field_ids.emplace_back("deleted_rows_count", Value::INTEGER(DELETED_ROWS_COUNT));
+	field_ids.emplace_back("deleted_rows_count", required_field(DELETED_ROWS_COUNT));
 
-	// partitions: list<508: field_summary> - 507
+	// partitions: list<508: field_summary> - 507 (optional)
 	names.push_back("partitions");
 	types.push_back(IcebergManifestList::FieldSummaryType());
 	field_ids.emplace_back("partitions", FieldSummaryFieldIds());

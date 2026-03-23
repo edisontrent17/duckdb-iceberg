@@ -41,6 +41,10 @@ public:
 	LogicalType GetSerializedType(const LogicalType &input) const;
 	LogicalType GetBoundsType(const LogicalType &input) const;
 
+	//! Compute the partition value for a single source value.
+	//! Returns a value of type GetBoundsType(source_type).
+	Value ComputePartitionValue(const Value &source_val, const LogicalType &source_type) const;
+
 private:
 	//! Preserve the input for debugging
 	string raw_transform;

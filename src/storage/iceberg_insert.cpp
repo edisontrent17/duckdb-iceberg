@@ -18,6 +18,7 @@
 #include "duckdb/execution/operator/scan/physical_table_scan.hpp"
 #include "duckdb/common/types/uuid.hpp"
 #include "duckdb/common/multi_file/multi_file_reader.hpp"
+#include "iceberg_logging.hpp"
 
 namespace duckdb {
 
@@ -42,9 +43,48 @@ IcebergInsert::IcebergInsert(PhysicalPlan &physical_plan, const vector<LogicalTy
     : PhysicalOperator(physical_plan, PhysicalOperatorType::EXTENSION, types, 1), table(&table), schema(nullptr) {
 }
 
+PhysicalIcebergPartitionProjection::PhysicalIcebergPartitionProjection(
+    PhysicalPlan &physical_plan, vector<LogicalType> output_types, idx_t original_col_count_p,
+    vector<IcebergPartitionColumnInfo> partition_info_p)
+    : PhysicalOperator(physical_plan, PhysicalOperatorType::EXTENSION, std::move(output_types), 1),
+      original_col_count(original_col_count_p), partition_info(std::move(partition_info_p)) {
+}
+
+OperatorResultType PhysicalIcebergPartitionProjection::Execute(ExecutionContext &context, DataChunk &input,
+                                                               DataChunk &chunk, GlobalOperatorState &gstate,
+                                                               OperatorState &state) const {
+	// Pass through all original columns by reference (zero-copy)
+	for (idx_t i = 0; i < original_col_count; i++) {
+		chunk.data[i].Reference(input.data[i]);
+	}
+	// Compute one partition column per partition field
+	for (idx_t p = 0; p < partition_info.size(); p++) {
+		const auto &part = partition_info[p];
+		auto &out_vec = chunk.data[original_col_count + p];
+		for (idx_t row = 0; row < input.size(); row++) {
+			auto source_val = input.GetValue(part.column_idx, row);
+			out_vec.SetValue(row, part.transform.ComputePartitionValue(source_val, part.source_type));
+		}
+	}
+	chunk.SetCardinality(input.size());
+	return OperatorResultType::NEED_MORE_INPUT;
+}
+
+string PhysicalIcebergPartitionProjection::GetName() const {
+	return "ICEBERG_PARTITION_PROJECTION";
+}
+
+InsertionOrderPreservingMap<string> PhysicalIcebergPartitionProjection::ParamsToString() const {
+	InsertionOrderPreservingMap<string> result;
+	result["Partition Fields"] = to_string(partition_info.size());
+	return result;
+}
+
 IcebergCopyInput::IcebergCopyInput(ClientContext &context, IcebergTableEntry &table, const IcebergTableSchema &schema)
     : catalog(table.catalog.Cast<IcebergCatalog>()), columns(table.GetColumns()), schema(schema) {
 	data_path = table.table_info.table_metadata.GetDataPath();
+	DUCKDB_LOG(context, IcebergLogType, "IcebergCopyInput: table='%s', data_path='%s', location='%s'",
+	           table.name, data_path, table.table_info.table_metadata.location);
 }
 
 IcebergInsertGlobalState::IcebergInsertGlobalState(ClientContext &context)
@@ -164,6 +204,28 @@ void IcebergInsert::AddWrittenFiles(IcebergInsertGlobalState &global_state, Data
 	lock_guard<mutex> guard(global_state.lock);
 	auto &ic_table = table->Cast<IcebergTableEntry>();
 	auto partition_id = ic_table.table_info.table_metadata.default_spec_id;
+
+	// Pre-build lookup maps for partition value extraction from the output MAP<VARCHAR,VARCHAR>
+	auto &table_metadata = ic_table.table_info.table_metadata;
+	auto &part_spec = table_metadata.GetLatestPartitionSpec();
+
+	// partition_field_id -> partition spec field
+	unordered_map<int32_t, const IcebergPartitionSpecField *> partition_field_id_to_field;
+	// source column id -> source LogicalType (for bounds-type conversion)
+	unordered_map<int32_t, LogicalType> source_id_to_type;
+
+	if (part_spec.IsPartitioned()) {
+		auto &part_schema = table_metadata.GetLatestSchema();
+		for (auto &col : part_schema.columns) {
+			source_id_to_type[col->id] = col->type;
+		}
+		for (const auto &field : part_spec.GetFields()) {
+			if (field.transform.Type() != IcebergTransformType::VOID) {
+				partition_field_id_to_field[static_cast<int32_t>(field.partition_field_id)] = &field;
+			}
+		}
+	}
+
 	for (idx_t r = 0; r < chunk.size(); r++) {
 		IcebergManifestEntry manifest_entry;
 		manifest_entry.status = IcebergManifestEntryStatusType::ADDED;
@@ -177,6 +239,13 @@ void IcebergInsert::AddWrittenFiles(IcebergInsertGlobalState &global_state, Data
 		data_file.file_path = chunk.GetValue(0, r).GetValue<string>();
 		data_file.record_count = static_cast<int64_t>(chunk.GetValue(1, r).GetValue<idx_t>());
 		data_file.file_size_in_bytes = static_cast<int64_t>(chunk.GetValue(2, r).GetValue<idx_t>());
+
+		// Skip bogus placeholder entries: PhysicalCopyToFile emits an initial entry at the
+		// base data directory path with 0 records and 0 bytes before writing real files.
+		if (data_file.record_count == 0 || !StringUtil::EndsWith(data_file.file_path, ".parquet")) {
+			continue;
+		}
+
 		data_file.content = IcebergManifestEntryContentType::DATA;
 		data_file.file_format = "parquet";
 
@@ -246,20 +315,45 @@ void IcebergInsert::AddWrittenFiles(IcebergInsertGlobalState &global_state, Data
 			//! TODO: revisit when duckdb/duckdb can record nan_value_counts
 		}
 
-		//! TODO: extract the partition info
-		// auto partition_info = chunk.GetValue(5, r);
-		// if (!partition_info.IsNull()) {
-		//	auto &partition_children = MapValue::GetChildren(partition_info);
-		//	for (idx_t col_idx = 0; col_idx < partition_children.size(); col_idx++) {
-		//		auto &struct_children = StructValue::GetChildren(partition_children[col_idx]);
-		//		auto &part_value = StringValue::Get(struct_children[1]);
+		// Extract partition values from col 5: MAP<VARCHAR, VARCHAR>
+		// Keys are "__iceberg_part_<field_id>"; values are string representations of
+		// the already-computed bounds-type values (set by PhysicalIcebergPartitionProjection).
+		if (part_spec.IsPartitioned()) {
+			auto partition_map = chunk.GetValue(5, r);
+			if (!partition_map.IsNull()) {
+				static const string PART_PREFIX = "__iceberg_part_";
+				// Use sorted map to emit partition_values in partition_field_id order
+				map<int32_t, Value> ordered_partition_values;
+				auto &partition_map_children = MapValue::GetChildren(partition_map);
+				for (auto &entry : partition_map_children) {
+					auto &kv = StructValue::GetChildren(entry);
+					const auto &col_name = StringValue::Get(kv[0]);
+					const auto &str_val = StringValue::Get(kv[1]);
 
-		//		IcebergPartition file_partition_info;
-		//		file_partition_info.partition_column_idx = col_idx;
-		//		file_partition_info.partition_value = part_value;
-		//		data_file.partition_values.push_back(std::move(file_partition_info));
-		//	}
-		//}
+					if (!StringUtil::StartsWith(col_name, PART_PREFIX)) {
+						continue;
+					}
+					int32_t field_id = std::stoi(col_name.substr(PART_PREFIX.size()));
+
+					auto field_it = partition_field_id_to_field.find(field_id);
+					if (field_it == partition_field_id_to_field.end()) {
+						continue;
+					}
+					const auto &part_field = *field_it->second;
+					auto src_it = source_id_to_type.find(static_cast<int32_t>(part_field.source_id));
+					if (src_it == source_id_to_type.end()) {
+						continue;
+					}
+					auto bounds_type = part_field.transform.GetBoundsType(src_it->second);
+					// Value is already in bounds_type — just parse the string
+					auto bounds_value = Value(str_val).DefaultCastAs(bounds_type);
+					ordered_partition_values.emplace(field_id, std::move(bounds_value));
+				}
+				for (auto &kv : ordered_partition_values) {
+					data_file.partition_values.emplace_back(kv.first, kv.second);
+				}
+			}
+		}
 
 		global_state.written_files.push_back(std::move(manifest_entry));
 	}
@@ -373,6 +467,17 @@ unique_ptr<CopyInfo> GetBindInput(IcebergCopyInput &input) {
 	field_input.push_back(WrittenFieldIds(input));
 	info->options["field_ids"] = std::move(field_input);
 
+	// Pass required (NOT NULL) column names so the parquet writer marks them REQUIRED
+	vector<Value> required_cols;
+	for (auto &col : input.schema.columns) {
+		if (col->required) {
+			required_cols.push_back(Value(col->name));
+		}
+	}
+	if (!required_cols.empty()) {
+		info->options["required_columns"] = std::move(required_cols);
+	}
+
 	for (auto &option : input.options) {
 		info->options[option.first] = option.second;
 	}
@@ -399,30 +504,39 @@ PhysicalOperator &IcebergInsert::PlanCopyForInsert(ClientContext &context, Physi
 		types_to_write.push_back(LogicalType::BIGINT);
 	}
 
+	// base_col_count = number of columns that will actually be written to parquet
+	// (schema columns + optional _row_id, NOT partition computed columns)
+	const idx_t base_col_count = names_to_write.size();
+
+	// Append computed partition column names/types at the end.
+	// These are used by PhysicalCopyToFile for file routing but NOT written to parquet
+	// (write_partition_columns = false strips them before calling the copy function).
+	for (const auto &part_info : copy_input.partition_columns_info) {
+		names_to_write.push_back(
+		    StringUtil::Format("__iceberg_part_%d", part_info.partition_field_id));
+		types_to_write.push_back(part_info.transform.GetBoundsType(part_info.source_type));
+	}
+
+	// Build partition column index list: all computed columns are at the end
+	vector<idx_t> partition_columns;
+	for (idx_t i = 0; i < copy_input.partition_columns_info.size(); i++) {
+		partition_columns.push_back(base_col_count + i);
+	}
+
 	auto wat = GetBindInput(copy_input);
 	auto bind_input = CopyFunctionBindInput(*wat);
 
-	auto function_data = copy_fun->function.copy_to_bind(context, bind_input, names_to_write, types_to_write);
+	// copy_to_bind must receive only the columns that will actually be written to the file.
+	// When write_partition_columns=false, PhysicalCopyToFile strips partition columns before
+	// calling copy_to_sink, so bind with just the first base_col_count names/types.
+	vector<string> bind_names(names_to_write.begin(), names_to_write.begin() + base_col_count);
+	vector<LogicalType> bind_types(types_to_write.begin(), types_to_write.begin() + base_col_count);
+	auto function_data = copy_fun->function.copy_to_bind(context, bind_input, bind_names, bind_types);
 
 	auto &physical_copy = planner.Make<PhysicalCopyToFile>(
 	    GetCopyFunctionReturnLogicalTypes(CopyFunctionReturnType::WRITTEN_FILE_STATISTICS), copy_fun->function,
 	    std::move(function_data), 1);
 	auto &physical_copy_ref = physical_copy.Cast<PhysicalCopyToFile>();
-
-	vector<idx_t> partition_columns;
-	//! TODO: support partitions
-	// auto partitions = op.table.Cast<IcebergTableEntry>().snapshot->GetPartitionColumns();
-	// if (partitions.size() != 0) {
-	//	auto column_names = op.table.Cast<IcebergTableEntry>().GetColumns().GetColumnNames();
-	//	for (int64_t i = 0; i < partitions.size(); i++) {
-	//		for (int64_t j = 0; j < column_names.size(); j++) {
-	//			if (column_names[j] == partitions[i]) {
-	//				partition_columns.push_back(j);
-	//				break;
-	//			}
-	//		}
-	//	}
-	//}
 
 	physical_copy_ref.use_tmp_file = false;
 	if (!partition_columns.empty()) {
@@ -430,8 +544,9 @@ PhysicalOperator &IcebergInsert::PlanCopyForInsert(ClientContext &context, Physi
 		physical_copy_ref.file_path = copy_input.data_path;
 		physical_copy_ref.partition_output = true;
 		physical_copy_ref.partition_columns = partition_columns;
-		physical_copy_ref.write_empty_file = true;
+		physical_copy_ref.write_empty_file = false;
 		physical_copy_ref.rotate = false;
+		physical_copy_ref.write_partition_columns = false;
 	} else {
 		physical_copy_ref.filename_pattern.SetFilenamePattern("{uuidv7}");
 		physical_copy_ref.file_path = copy_input.data_path;
@@ -439,13 +554,13 @@ PhysicalOperator &IcebergInsert::PlanCopyForInsert(ClientContext &context, Physi
 		physical_copy_ref.write_empty_file = false;
 		physical_copy_ref.file_size_bytes = IcebergCatalog::DEFAULT_TARGET_FILE_SIZE;
 		physical_copy_ref.rotate = true;
+		physical_copy_ref.write_partition_columns = true;
 	}
 
 	physical_copy_ref.file_extension = "parquet";
 	physical_copy_ref.overwrite_mode = CopyOverwriteMode::COPY_OVERWRITE_OR_IGNORE;
 	physical_copy_ref.per_thread_output = false;
-	physical_copy_ref.return_type = CopyFunctionReturnType::WRITTEN_FILE_STATISTICS; // TODO: capture stats
-	physical_copy_ref.write_partition_columns = true;
+	physical_copy_ref.return_type = CopyFunctionReturnType::WRITTEN_FILE_STATISTICS;
 	if (plan) {
 		physical_copy.children.push_back(*plan);
 	}
@@ -493,20 +608,63 @@ PhysicalOperator &IcebergCatalog::PlanInsert(ClientContext &context, PhysicalPla
 	auto &schema = table_info.table_metadata.GetLatestSchema();
 
 	auto &partition_spec = table_info.table_metadata.GetLatestPartitionSpec();
-	if (!partition_spec.IsUnpartitioned()) {
-		throw NotImplementedException("INSERT into a partitioned table is not supported yet");
-	}
-	if (table_info.table_metadata.HasSortOrder()) {
-		auto &sort_spec = table_info.table_metadata.GetLatestSortOrder();
-		if (sort_spec.IsSorted()) {
-			throw NotImplementedException("INSERT into a sorted iceberg table is not supported yet");
-		}
-	}
+	// Sort order is advisory in Iceberg — writers are not required to enforce it.
+	// We write data unsorted; manifest entries will have sort_order_id = NULL (unsorted).
 
 	// Create Copy Info
 	IcebergCopyInput info(context, table_entry, schema);
+
+	// Build partition column info for partitioned tables (all non-VOID transforms)
+	if (!partition_spec.IsUnpartitioned()) {
+		for (const auto &field : partition_spec.GetFields()) {
+			if (field.transform.Type() == IcebergTransformType::VOID) {
+				continue;
+			}
+			// Find the source column by its Iceberg field id
+			idx_t col_idx = DConstants::INVALID_INDEX;
+			LogicalType source_type;
+			string col_name;
+			for (idx_t i = 0; i < schema.columns.size(); i++) {
+				if (static_cast<uint64_t>(schema.columns[i]->id) == field.source_id) {
+					col_idx = i;
+					source_type = schema.columns[i]->type;
+					col_name = schema.columns[i]->name;
+					break;
+				}
+			}
+			if (col_idx == DConstants::INVALID_INDEX) {
+				throw InternalException("Partition source column with id %llu not found in schema",
+				                        field.source_id);
+			}
+			IcebergPartitionColumnInfo part_info;
+			part_info.column_idx = col_idx;
+			part_info.partition_field_id = static_cast<int32_t>(field.partition_field_id);
+			part_info.transform = field.transform;
+			part_info.source_type = source_type;
+			part_info.column_name = col_name;
+			info.partition_columns_info.push_back(std::move(part_info));
+		}
+	}
+
+	// When there are partition fields, insert a projection that appends computed
+	// transform values as extra columns. PlanCopyForInsert uses these for routing.
+	optional_ptr<PhysicalOperator> effective_plan = plan;
+	if (!info.partition_columns_info.empty()) {
+		// Output types: original schema columns + one bounds-type column per partition field
+		auto proj_types = info.columns.GetColumnTypes();
+		for (const auto &part_info : info.partition_columns_info) {
+			proj_types.push_back(part_info.transform.GetBoundsType(part_info.source_type));
+		}
+		auto &projection = planner.Make<PhysicalIcebergPartitionProjection>(
+		    std::move(proj_types), info.columns.GetColumnTypes().size(), info.partition_columns_info);
+		if (plan) {
+			projection.children.push_back(*plan);
+		}
+		effective_plan = &projection;
+	}
+
 	auto &insert = planner.Make<IcebergInsert>(op, op.table, op.column_index_map);
-	auto &physical_copy = IcebergInsert::PlanCopyForInsert(context, planner, info, plan);
+	auto &physical_copy = IcebergInsert::PlanCopyForInsert(context, planner, info, effective_plan);
 	insert.children.push_back(physical_copy);
 
 	return insert;

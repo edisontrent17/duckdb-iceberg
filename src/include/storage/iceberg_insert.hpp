@@ -14,10 +14,25 @@
 #include "duckdb/common/index_vector.hpp"
 #include "storage/catalog/iceberg_table_entry.hpp"
 #include "storage/catalog/iceberg_schema_entry.hpp"
+#include "metadata/iceberg_transform.hpp"
 
 namespace duckdb {
 
 enum class IcebergInsertVirtualColumns { NONE, WRITE_ROW_ID, WRITE_SEQUENCE_NUMBER, WRITE_ROW_ID_AND_SEQUENCE_NUMBER };
+
+//! Describes one partition column used during an INSERT
+struct IcebergPartitionColumnInfo {
+	//! Position of the source column in the names_to_write list
+	idx_t column_idx;
+	//! IcebergPartitionSpecField::partition_field_id
+	int32_t partition_field_id;
+	//! The partition transform
+	IcebergTransform transform;
+	//! DuckDB type of the source column
+	LogicalType source_type;
+	//! Name of the source column
+	string column_name;
+};
 
 struct IcebergCopyInput {
 	explicit IcebergCopyInput(ClientContext &context, IcebergTableEntry &table, const IcebergTableSchema &schema);
@@ -30,6 +45,32 @@ struct IcebergCopyInput {
 	//! Set of (key, value) options
 	case_insensitive_map_t<vector<Value>> options;
 	IcebergInsertVirtualColumns virtual_columns = IcebergInsertVirtualColumns::NONE;
+	//! Partition columns for this insert (empty when table is unpartitioned)
+	vector<IcebergPartitionColumnInfo> partition_columns_info;
+};
+
+//! Physical operator that appends computed Iceberg partition transform values
+//! as extra columns at the end of each input chunk. Used to feed PhysicalCopyToFile
+//! with partition values for all transform types (BUCKET, YEAR, MONTH, etc.).
+class PhysicalIcebergPartitionProjection : public PhysicalOperator {
+public:
+	explicit PhysicalIcebergPartitionProjection(PhysicalPlan &physical_plan, vector<LogicalType> output_types,
+	                                            idx_t original_col_count,
+	                                            vector<IcebergPartitionColumnInfo> partition_info);
+
+	//! Number of columns coming from the upstream child (before computed partition cols)
+	idx_t original_col_count;
+	//! Partition fields to compute (one output column appended per entry)
+	vector<IcebergPartitionColumnInfo> partition_info;
+
+public:
+	bool ParallelOperator() const override {
+		return true;
+	}
+	OperatorResultType Execute(ExecutionContext &context, DataChunk &input, DataChunk &chunk,
+	                           GlobalOperatorState &gstate, OperatorState &state) const override;
+	string GetName() const override;
+	InsertionOrderPreservingMap<string> ParamsToString() const override;
 };
 
 class IcebergInsertGlobalState : public GlobalSinkState {
